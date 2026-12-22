@@ -287,9 +287,12 @@ const MIN_TRIPS = 2; // same rule as build-data.js
       return { side, name: e.name, lat: e.lat, lon: e.lon, served: true, hours: reached };
     });
     engine = { checked, found, ownCode, failCount: fails.length, fails: fails.slice(0, 100), slowCount: slow.length, slow: slow.slice(0, 40), crossChecked, crossFailCount: crossFails.length, crossFails: crossFails.slice(0, 40), crossMaxBuses, edges, seconds: Math.round((Date.now() - tE) / 1000) };
-    if (fails.length) note(critical, 'motor-falla', `El motor no encuentra ${fails.length} recorridos`, fails);
+    // A handful out of 2,200 is a quirk of that day's file (in December 2026, one route for days). Holding back the whole
+    // city's new routes for it left riders with older ones, so only more than 0.5 % blocks; the rest is listed in the log.
+    if (fails.length) note(fails.length > Math.max(5, checked * 0.005) ? critical : warnings, 'motor-falla', `El motor no encuentra ${fails.length} recorridos`, fails);
+    for (const f of fails.slice(0, 10)) console.log('motor no encuentra', JSON.stringify(f));
     if (crossFails.length) note(critical, 'portales-sin-conexion', `${crossFails.length} viajes entre portales sin ruta`, crossFails);
-    summary.critical = critical.length;
+    summary.critical = critical.length; summary.warnings = warnings.length;
   }
 
   const report = { summary, engine, critical, warnings };

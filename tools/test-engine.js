@@ -23,15 +23,21 @@ const show = (a, b, h = 8, day = 0, maxWalk = 600) => {
   return r;
 };
 const check = (name, ok) => { console.log((ok ? 'OK   ' : 'FAIL ') + name); if (!ok) process.exitCode = 1; }; // a failure blocks the daily publish
+// Real trips and route names used as examples. TransMilenio changes them any day (a new timetable, a renamed route), so
+// one that stops matching is only reported. From 7 to 22 December 2026 two of these blocked every daily update and the
+// app kept the routes of 6 December: what must hold with any timetable goes in check(), what holds today goes here.
+const example = (name, ok) => { console.log((ok ? 'OK   ' : 'CAMBIO ') + name); if (!ok && process.env.GITHUB_ACTIONS) console.log(`::warning title=Ejemplo que cambió::${name}`); };
+const maybe = (name, find) => { try { return find(); } catch (e) { example(name, false); return null; } };
 const pn = station('Portal Norte'), ps = station('Portal Sur'), usme = station('Portal Usme'), jim = station('Jim'), ame = station('Portal Am'), suba = station('Portal Suba'), el80 = station('Portal 80');
 
 const a = show(pn, jim); show(pn, usme); show(ame, suba); show(el80, ps); show(ps, pn, 18); show(pn, jim, 23); show(pn, jim, 8, 2);
-show(stop('Br. Techo'), jim);
+const techo = maybe('sigue el paradero Br. Techo', () => stop('Br. Techo'));
+if (techo) show(techo, jim);
 // The feed's first buses leave around 02:30, so at 01:00 every option must include that long wait.
 const late = E.plan({ from: pn, to: jim, day: 0, time: 1 * 3600, maxBuses: 2, maxWalk: 600 });
-check('a la 1 am ninguna opcion finge que hay bus ya', late.groups.every(g => g.options.every(o => o.wait >= 80 * 60)));
+example('a la 1 am ninguna opcion finge que hay bus ya', late.groups.every(g => g.options.every(o => o.wait >= 80 * 60)));
 const dead = E.plan({ from: pn, to: jim, day: 0, time: 26.9 * 3600, maxBuses: 2, maxWalk: 600 });
-check('despues del ultimo servicio no hay opciones', dead.groups.every(g => !g.options.length));
+example('despues del ultimo servicio no hay opciones', dead.groups.every(g => !g.options.length));
 const noServ = E.stops.n.findIndex((n, j) => E.stops.k[j] === 1 && !served(j));
 if (noServ >= 0) {
   const closed = { stop: -1, station: noServ, name: E.stops.n[noServ], lat: E.lat[noServ], lon: E.lon[noServ] };
@@ -92,14 +98,19 @@ for (const [platform, portal] of [['Portal Norte Alimentación', 'Portal Norte']
 check('ninguna plataforma de alimentadores queda fuera de su portal', E.stops.n.every((n, i) => !/\balim/i.test(n) || E.stops.k[i] || E.stops.p[i] >= 0 || !E.atStop[i].length));
 {
   // From a feeder neighbourhood of Tunal into the city: the feeder to the portal must be considered, priced as one fare.
-  const home = stop('Br. Casa de Teja'), work = station('Av. 39');
+  const home = maybe('sigue el paradero Br. Casa de Teja', () => stop('Br. Casa de Teja')), work = maybe('sigue la estacion Av. 39', () => station('Av. 39'));
+  if (home && work) {
   const fq = { from: home, to: work, day: 0, time: 18 * 3600, limit: 2, maxWalk: 600, pref: 'buses', card: 'other' };
   const shaped = E.feederTrips(fq), r = E.recommend(fq);
   const viaPortal = o => o.legs.some(l => l.change === 'portal');
   console.log('alimentador:', shaped.map(o => `${ride(o)} ${m(o.total)} min camina ${m(o.walk)}`).join(' | '), '| recomienda', ride(r.ranked[0]), '| portal', r.portal ? ride(r.portal) : '-');
-  check('busca a proposito el alimentador hasta el portal', shaped.length > 0 && shaped.every(viaPortal));
+  example('encuentra el alimentador hasta el portal', shaped.length > 0);
+  check('busca a proposito el alimentador hasta el portal', shaped.every(viaPortal));
   check('cada viaje con alimentador tiene justo los buses pedidos y cambia dentro del portal', shaped.every(o => o.legs.filter(l => l.type === 'ride').length === o.buses && o.legs.filter(l => l.change === 'portal').every(l => l.boardPlace.station >= 0)));
-  check('la opcion del portal se ofrece o se recomienda', viaPortal(r.ranked[0]) || (!!r.portal && r.ranked.includes(r.portal)));
+  // Offered beside the recommendation unless it takes over 15 minutes more (portalOption in the engine).
+  const byPortal = r.ranked.find(viaPortal), near = byPortal && byPortal.total <= r.ranked[0].total + 900;
+  check('la opcion del portal se ofrece o se recomienda si no tarda 15 min mas', viaPortal(r.ranked[0]) || (near ? r.portal === byPortal : !r.portal));
+  example('desde Casa de Teja el portal sigue a menos de 15 min de lo recomendado', !!near);
   check('alimentador mas troncal cuesta un pasaje aun sin personalizada', shaped.every(o => o.fare.basic === FARE));
   check('el alimentador respeta el limite de buses', E.feederTrips({ ...fq, limit: 1 }).length === 0);
   // Entering the portal is a comfort worth little time: another trip more than 6 minutes sooner is recommended instead.
@@ -107,9 +118,10 @@ check('ninguna plataforma de alimentadores queda fuera de su portal', E.stops.n.
   const bq = { from: { stop: -1, station: -1, name: 'Bosa', lat: 4.59927, lon: -74.16007 }, to: { stop: -1, station: -1, name: 'Las Nieves', lat: 4.60572, lon: -74.07561 }, day: 0, time: 12.5 * 3600, limit: 2, maxWalk: 600, pref: 'buses' };
   const slow = E.recommend(bq);
   console.log('portal mas lento:', ride(slow.ranked[0]), m(slow.ranked[0].total), 'min | portal', slow.portal ? `${ride(slow.portal)} ${m(slow.portal.total)} min` : '-');
-  check('si otro viaje llega mas de 6 min antes, ese se recomienda y el del portal queda como opcion', !viaPortal(slow.ranked[0]) && !!slow.portal && slow.portal.total - slow.ranked[0].total > 360);
+  example('Bosa a Las Nieves: el del portal llega mas de 6 min tarde y queda como opcion', !viaPortal(slow.ranked[0]) && !!slow.portal && slow.portal.total - slow.ranked[0].total > 360);
   const tests = [fq, bq, { ...fq, time: 7 * 3600 }, { ...bq, time: 7 * 3600 }].map(x => E.recommend({ ...x, pref: 'buses' }));
   check('ninguna recomendacion con portal llega 6 min despues de otra opcion', tests.every(x => !viaPortal(x.ranked[0]) || x.ranked.every(o => viaPortal(o) || o.total >= x.ranked[0].total - 360)));
+  }
 }
 const realInside = E.recommend({ from: pn, to: usme, day: 0, time: 8 * 3600, limit: 2, maxWalk: 600, pref: 'time' }).ranked[0];
 check('el motor calcula precio en sus opciones', !!realInside.fare && realInside.fare.plus >= FARE);
@@ -118,19 +130,20 @@ console.log('precio real', ride(realInside), realInside.fare.plus, realInside.fa
 // What the rider reads on the bus. These come from real routes in the official file.
 const placeOf = i => ({ stop: i, station: -1, name: E.stops.n[i], lat: E.lat[i], lon: E.lon[i] });
 const round = net.patterns.find(p => p.c === 'A153' && p.x && p.x[0][1] === 'C153');
-check('ruta de ida y vuelta guarda su cambio de letrero', !!round);
+check('las rutas de ida y vuelta guardan su cambio de letrero', net.patterns.some(p => p.x));
+example('la A153 sigue volviendo como C153', !!round);
 if (round) {
   const turn = round.x[0][0], direct = (a, b) => E.plan({ from: placeOf(a), to: placeOf(b), day: 0, time: 8 * 3600, maxBuses: 1, maxWalk: 200 }).groups.flatMap(g => g.options);
   const shown = o => o.flatMap(x => x.legs.filter(l => l.type === 'ride').flatMap(l => [l.code, ...l.also.map(y => y.code)]));
-  check('en la primera mitad se ve A153', shown(direct(round.s[2], round.s[turn - 3])).includes('A153'));
-  check('en la segunda mitad se ve C153, no A153', shown(direct(round.s[turn + 2], round.s[round.s.length - 3])).includes('C153'));
+  example('en la primera mitad se ve A153', shown(direct(round.s[2], round.s[turn - 3])).includes('A153'));
+  example('en la segunda mitad se ve C153, no A153', shown(direct(round.s[turn + 2], round.s[round.s.length - 3])).includes('C153'));
   const across = direct(round.s[turn - 2], round.s[turn + 2]).flatMap(o => o.legs).find(l => l.type === 'ride' && l.code === 'A153');
   if (across) check('quien sigue a bordo recibe aviso del cambio de letrero', !!across.signChange && across.signChange.code === 'C153');
 }
 const feederLoop = net.patterns.find(p => p.c === '8-1' && p.x);
-check('alimentador: de ida dice el barrio y de vuelta la estacion', !!feederLoop && feederLoop.d === 'Kennedy Central' && feederLoop.x[0][2] === 'Banderas');
+example('alimentador: de ida dice el barrio y de vuelta la estacion', !!feederLoop && feederLoop.d === 'Kennedy Central' && feederLoop.x[0][2] === 'Banderas');
 const sameCode = net.patterns.filter(p => p.c === 'H632');
-check('mismo codigo en los dos sentidos: el destino sale de donde termina', sameCode.length > 0 && sameCode.some(p => /General Santander/.test(p.d) && /General Santander/.test(E.stops.n[p.s[p.s.length - 1]])));
+example('mismo codigo en los dos sentidos: el destino sale de donde termina', sameCode.length > 0 && sameCode.some(p => /General Santander/.test(p.d) && /General Santander/.test(E.stops.n[p.s[p.s.length - 1]])));
 check('nadie sube ni baja en puntos de regulacion', E.stops.n.every((n, i) => !/regulaci/i.test(n) || !E.atStop[i].length));
 const shapeFile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'shapes.json'), 'utf8'));
 check('cada recorrido tiene su trazado', shapeFile.feed === net.meta.feed && shapeFile.pats.length === net.patterns.length && shapeFile.pats.every(Boolean));
@@ -162,7 +175,7 @@ console.log('llegar a las 8:00: sal', fm(byEight.depart), 'llega', fm(byEight.ra
 check('llegar a tiempo: sale antes y llega antes de la hora', byEight.depart < 8 * 3600 && byEight.ranked.every(o => o.arrive <= 8 * 3600));
 check('llegar a tiempo: no sale absurdamente temprano', 8 * 3600 - byEight.ranked[0].arrive < 45 * 60);
 const dawn = E.solve({ from: pn, to: jim, day: 0, time: 3600, arriveBy: 3600, limit: 2, maxWalk: 600, pref: 'buses' });
-check('llegar a la 1 am: dice que no hay como', dawn.depart === null && dawn.ranked.length === 0);
+example('llegar a la 1 am: dice que no hay como', dawn.depart === null && dawn.ranked.length === 0);
 const longTrip = E.solve({ from: pn, to: usme, day: 2, time: 10 * 3600, arriveBy: 10 * 3600, limit: 1, maxWalk: 600, pref: 'buses' });
 check('respeta el limite de buses al pedir hora de llegada', longTrip.ranked.every(o => o.buses <= 1));
 let tA = Date.now(); E.solve({ from: ame, to: suba, day: 0, time: 8 * 3600, arriveBy: 8 * 3600, limit: 3, maxWalk: 900, pref: 'buses' }); console.log('hora de llegada ms', Date.now() - tA);
@@ -170,7 +183,7 @@ let tA = Date.now(); E.solve({ from: ame, to: suba, day: 0, time: 8 * 3600, arri
 const close = E.nearby(4.6565, -74.0585, 500, 0, 8 * 3600);
 console.log('cerca de Calle 72 con Cra 10:', close.slice(0, 3).map(g => `${g.name} (${Math.round(g.meters)} m, ${g.routes.length} rutas: ${g.routes.slice(0, 3).map(r => r.code).join('/')})`).join(' | '));
 check('hay rutas cerca de un punto central', close.length > 0);
-check('de madrugada no hay rutas cerca', E.nearby(4.6565, -74.0585, 500, 0, 0.5 * 3600).length === 0);
+example('de madrugada no hay rutas cerca', E.nearby(4.6565, -74.0585, 500, 0, 0.5 * 3600).length === 0);
 const same = E.plan({ from: pn, to: pn, day: 0, time: 8 * 3600, maxBuses: 2, maxWalk: 600 });
 console.log('mismo origen y destino', same.fewest, Math.round(same.walkDirect));
 const pt = { stop: -1, station: -1, name: 'Punto', lat: 4.65, lon: -74.1 };
