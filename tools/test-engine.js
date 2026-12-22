@@ -1,7 +1,10 @@
 // Runs real Bogotá trips through the engine and checks its core promises.
 const fs = require('fs'), path = require('path');
-const { create, legible, contrast, fareOf } = require('../js/engine.js');
+const { create, legible, contrast, fareOf, FARE_RULES } = require('../js/engine.js');
 const net = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'network.json'), 'utf8'));
+// The fare comes in TransMilenio's file and changes every January: checks on real trips compare against it. With a fixed
+// number, the day it goes up every daily update would fail and the app would keep the old routes and the old price.
+const FARE = net.meta.fare || FARE_RULES.price;
 const t0 = Date.now(), E = create(net);
 console.log('init ms', Date.now() - t0);
 const norm = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -97,7 +100,7 @@ check('ninguna plataforma de alimentadores queda fuera de su portal', E.stops.n.
   check('busca a proposito el alimentador hasta el portal', shaped.length > 0 && shaped.every(viaPortal));
   check('cada viaje con alimentador tiene justo los buses pedidos y cambia dentro del portal', shaped.every(o => o.legs.filter(l => l.type === 'ride').length === o.buses && o.legs.filter(l => l.change === 'portal').every(l => l.boardPlace.station >= 0)));
   check('la opcion del portal se ofrece o se recomienda', viaPortal(r.ranked[0]) || (!!r.portal && r.ranked.includes(r.portal)));
-  check('alimentador mas troncal cuesta un pasaje aun sin personalizada', shaped.every(o => o.fare.basic === 3550));
+  check('alimentador mas troncal cuesta un pasaje aun sin personalizada', shaped.every(o => o.fare.basic === FARE));
   check('el alimentador respeta el limite de buses', E.feederTrips({ ...fq, limit: 1 }).length === 0);
   // Entering the portal is a comfort worth little time: another trip more than 6 minutes sooner is recommended instead.
   // Bosa to Las Nieves at 12:30: the TC14 into Portal Sur arrives about 7 minutes after the A601 and the M47 at Madelena.
@@ -109,7 +112,7 @@ check('ninguna plataforma de alimentadores queda fuera de su portal', E.stops.n.
   check('ninguna recomendacion con portal llega 6 min despues de otra opcion', tests.every(x => !viaPortal(x.ranked[0]) || x.ranked.every(o => viaPortal(o) || o.total >= x.ranked[0].total - 360)));
 }
 const realInside = E.recommend({ from: pn, to: usme, day: 0, time: 8 * 3600, limit: 2, maxWalk: 600, pref: 'time' }).ranked[0];
-check('el motor calcula precio en sus opciones', !!realInside.fare && realInside.fare.plus >= 3550);
+check('el motor calcula precio en sus opciones', !!realInside.fare && realInside.fare.plus >= FARE);
 console.log('precio real', ride(realInside), realInside.fare.plus, realInside.fare.basic);
 
 // What the rider reads on the bus. These come from real routes in the official file.
